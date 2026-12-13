@@ -527,16 +527,13 @@ ipcMain.handle('sessions:rewind', async (_e, id, uuid) => {
 ipcMain.handle('sessions:trash', async (_e, id) => {
   const s = sessionById(id);
   if (!s || !s.file) return { ok: false, message: '세션을 찾지 못했어요' };
-  const st = await ensureStopped(s);
-  if (!st.ok) return st;
-  // 묶인 다른 복사본이 Claude 앱·터미널에 열려 있으면 그쪽이 계속 쓰고 있으니 지우지 않는다
+  // 멈출 수 있으면 멈추고, Claude 앱·터미널에서 열린 세션처럼 못 멈추는 세션도 막지 않고 지운다
+  await ensureStopped(s).catch(() => null);
   const live = S.readLive();
-  const held = (s.copies || []).find((c) => live.has(c) && live.get(c).kind !== 'bg');
-  if (held) return { ok: false, code: 'error', message: 'Claude 앱이나 터미널에서 열려 있는 세션이에요. 그쪽에서 닫은 뒤에 지울 수 있어요.' };
   // 백그라운드에 남아 있는 다른 복사본도 멈춘다 (안 멈추면 지운 뒤 기록을 다시 써서 되살아난다)
   for (const c of s.copies || []) {
     const l = live.get(c);
-    if (l && l.kind === 'bg' && c !== (s.agent && s.agent.id && s.resumeId)) await runner.stop(l.jobId || c.slice(0, 8));
+    if (l && l.kind === 'bg' && c !== (s.agent && s.agent.id && s.resumeId)) await runner.stop(l.jobId || c.slice(0, 8)).catch(() => null);
   }
   // 이어 보내며 생긴 복사본까지 모두 지운다 — 지금 파일만 지우면 원래 세션이 목록에 다시 나타난다
   const files = S.transcriptFilesOf([...(s.copies || []), s.id, s.resumeId], s.file);
@@ -551,8 +548,11 @@ ipcMain.handle('sessions:trash', async (_e, id) => {
   } catch (e) {
     return { ok: false, message: `휴지통으로 옮기지 못했어요: ${e.message}` };
   }
+  // 다른 곳에서 열린 세션이 기록을 다시 써도 목록에 돌아오지 않게 영구히 숨긴다
+  const gone = [id, ...(s.copies || [])];
+  S.hideSessions(gone, Object.fromEntries(gone.map((x) => [x, Number.MAX_SAFE_INTEGER])));
   latest = latest.filter((x) => x.id !== id);
-  return after({ ok: true, message: '세션 기록을 휴지통으로 옮겼어요' });
+  return after({ ok: true, message: '세션을 삭제했어요 (기록은 휴지통에 있어요)' });
 });
 
 ipcMain.handle('claude:newTask', async (_e, opts) => {

@@ -743,7 +743,7 @@ function renderHead(s) {
       ${canAttach(s) ? `<button id="term-toggle" class="${termOpenFor(s) ? 'on' : ''}" title="앱 안 터미널에서 이 세션을 직접 다뤄요">${termOpenFor(s) ? '터미널 닫기' : '터미널 보기'}</button><button id="stop" class="danger">멈추기</button>` : ''}
       <button id="copy-id">세션 ID 복사</button>
       ${s.hidden ? '<button id="unhide-one">목록에 다시 보이기</button>' : '<button id="close-one" title="목록에서 숨겨요. 대화 기록은 그대로고, 새 활동이 생기면 다시 보여요">닫기</button>'}
-      <button id="trash-session" class="danger" title="이 세션의 대화 기록을 휴지통으로 옮겨요">기록 지우기</button>
+      <button id="trash-session" class="danger" title="세션을 목록에서 지우고 대화 기록은 휴지통으로 옮겨요">세션 삭제</button>
     </div>
 `;
   $('back').onclick = () => select(null);
@@ -952,7 +952,7 @@ async function rewindAt(uuid) {
   showResult(r, s);
 }
 async function trashSession(s) {
-  if (!confirm(`「${s.title}」 세션의 대화 기록을 모두 지울까요?\n\n휴지통으로 옮겨서, Finder 휴지통에서 되돌려 놓을 수 있어요.${STOP_NOTE(s)}`)) return;
+  if (!confirm(`「${s.title}」 세션을 삭제할까요?\n\n대화 기록은 휴지통으로 옮겨져서 Finder 에서 되돌릴 수 있어요.${STOP_NOTE(s)}`)) return;
   const r = await api.trashSession(s.id);
   if (r.ok) {
     state.sessions = state.sessions.filter((x) => x.id !== s.id);

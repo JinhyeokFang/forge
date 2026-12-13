@@ -115,7 +115,7 @@ async function authStatus() {
 }
 
 function explain(out) {
-  if (/Workspace not trusted/i.test(out)) return { code: 'untrusted', message: '이 폴더를 아직 신뢰하지 않았어요. 「이 폴더 신뢰하기」로 앱 안에서 한 번 허락해 주세요.' };
+  if (/Workspace not trusted/i.test(out)) return { code: 'untrusted', message: '폴더를 신뢰 목록에 넣지 못했어요. ~/.claude.json 을 확인해 주세요.' };
   if (/Not logged in|Please run \/login/i.test(out)) return { code: 'login', message: 'claude 가 로그인되어 있지 않아요.' };
   return { code: 'error', message: out.split('\n').slice(-4).join('\n') || '실패했어요' };
 }
@@ -123,6 +123,38 @@ function explain(out) {
 function shortIdFrom(out) {
   const m = out.match(/claude attach ([0-9a-f]{6,})/i) || out.match(/\b([0-9a-f]{8})\b/);
   return m ? m[1] : null;
+}
+
+// ---------- 폴더 신뢰 자동 처리 ----------
+// 사용자가 앱에서 고른 폴더는 그 자체로 허락한 것으로 본다(사용자 지시: 「이 폴더 신뢰하기」를 따로 누르지 않게).
+// claude 가 쓰는 ~/.claude.json 의 projects[폴더].hasTrustDialogAccepted 를 켠다 — 화면의 신뢰 질문에서 Yes 를 고른 것과 같다.
+const CLAUDE_JSON = path.join(HOME, '.claude.json');
+function trustDirs(dirs) {
+  const want = [...new Set((dirs || []).filter((d) => d && fs.existsSync(d)).map((d) => path.resolve(d)))];
+  if (!want.length) return false;
+  let cfg;
+  try { cfg = JSON.parse(fs.readFileSync(CLAUDE_JSON, 'utf8')); } catch { return false; }
+  cfg.projects = cfg.projects || {};
+  let changed = false;
+  for (const d of want) {
+    const p = cfg.projects[d] || (cfg.projects[d] = {});
+    if (p.hasTrustDialogAccepted !== true) { p.hasTrustDialogAccepted = true; changed = true; }
+  }
+  if (!changed) return false;
+  const tmp = `${CLAUDE_JSON}.forge-${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2));
+  fs.renameSync(tmp, CLAUDE_JSON);
+  return true;
+}
+/** 신뢰 안 된 폴더 오류면 신뢰로 등록하고 한 번 더 실행한다 */
+async function runTrusting(args, opts, dirs) {
+  trustDirs(dirs);
+  let r = await run(args, opts);
+  if (/not trusted/i.test(r.out) && trustDirs(dirs.concat(notTrustedPaths(r.out)))) r = await run(args, opts);
+  return r;
+}
+function notTrustedPaths(out) {
+  return [...out.matchAll(/not trusted:\s*(\/[^\s.]+(?:\.[^\s.]+)*)/gi)].map((m) => m[1]);
 }
 
 // ---------- 새 작업 / 이어가기 ----------
@@ -141,7 +173,7 @@ async function newTask({ cwd, prompt, name, permissionMode, model, appendSystemP
   if (allowedTools && allowedTools.length) args.push('--allowedTools', ...allowedTools);
   for (const d of addDirs || []) if (d && fs.existsSync(d)) args.push('--add-dir', d);
   args.push('--', prompt);
-  const r = await run(args, { cwd, timeout: 60000 });
+  const r = await runTrusting(args, { cwd, timeout: 60000 }, [cwd, ...(addDirs || [])]);
   if (!r.ok || /not trusted|not logged in/i.test(r.out)) return { ok: false, ...explain(r.out) };
   agentsCache.at = 0;
   return { ok: true, shortId: shortIdFrom(r.out), message: '백그라운드에서 시작했어요' };
@@ -154,7 +186,8 @@ async function resumeInBackground(sessionId, cwd, text, addDirs = [], { name, mo
   const extra = [];
   if (name && name.trim()) extra.push('-n', name.trim());
   for (const d of addDirs) if (d && fs.existsSync(d)) extra.push('--add-dir', d);
-  const r = await run(['--bg', '--resume', sessionId, ...modeArgs(modeFor(modeKey || sessionId)), ...extra, '--', text], { cwd: cwd && fs.existsSync(cwd) ? cwd : HOME, timeout: 60000 });
+  const where = cwd && fs.existsSync(cwd) ? cwd : HOME;
+  const r = await runTrusting(['--bg', '--resume', sessionId, ...modeArgs(modeFor(modeKey || sessionId)), ...extra, '--', text], { cwd: where, timeout: 60000 }, [where === HOME ? null : where, ...addDirs]);
   if (!r.ok || /not trusted|not logged in/i.test(r.out)) return { ok: false, ...explain(r.out) };
   agentsCache.at = 0;
   const copy = /copy/i.test(r.out);
