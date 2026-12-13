@@ -47,6 +47,8 @@ const state = {
   pendingSelect: null, // 갈라서 보낸 뒤 목록에 나타나면 열 세션 ID
   settings: { permissionMode: 'bypassPermissions', sessionModes: {} },
   oldOpen: false, // 목록 아래 '지난 세션' 펼침
+  stick: true, // 타임라인 맨 아래를 따라가는 중인지
+  menu: null, // 펼친 ⋯ 메뉴 ('head' | 'view')
   showHidden: false, // 닫은 세션 보기
   outbox: [], // 보냈지만 아직 대화 기록에 안 들어온 말 { sid, text, at } — 보내자마자 타임라인에 보인다
 };
@@ -75,6 +77,8 @@ const ICON = {
   back: svg('<path d="M10 3.5 5.5 8l4.5 4.5"/>'),
   pencil: svg('<path d="M10.5 3.2a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L6 12.3 3 13l.7-3z"/>'),
   ask: svg('<circle cx="8" cy="8" r="5.75"/><path d="M6.3 6.4a1.75 1.75 0 0 1 3.4.6c0 1.2-1.7 1.4-1.7 2.4"/><circle cx="8" cy="11.4" r=".5" fill="currentColor" stroke="none"/>'),
+  more: svg('<circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none"/>'),
+  sliders: svg('<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>'),
   image: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1"/><path d="m13.5 10.5-3-3-6.5 5.5"/>'),
 };
 
@@ -120,14 +124,29 @@ function visible() {
   });
 }
 
+/** 사이드바 보기 메뉴 — 묶는 방법, 상태 필터, 정리 동작을 한곳에. 목록 위에는 켜 둔 필터만 알약으로 보인다 */
 function renderFilters() {
   const base = shown();
   const c = { all: base.length };
   for (const s of base) c[s.status] = (c[s.status] || 0) + 1;
-  $('filters').innerHTML = FILTERS.map(
-    ([key, label]) =>
-      `<button role="tab" data-filter="${key}" class="${state.filter === key ? 'on' : ''} ${key !== 'all' ? STATUS[key].cls : ''}" aria-selected="${state.filter === key}">${label}<b>${c[key] || 0}</b></button>`,
-  ).join('');
+  const n = closable().length;
+  const h = hiddenList().length;
+  const check = (on) => `<span class="ck">${on ? '✓' : ''}</span>`;
+  $('filters').innerHTML = `
+    <div class="menu-sec">묶기</div>
+    <button class="mi" data-group="status">${check(state.group === 'status')}상태별</button>
+    <button class="mi" data-group="team">${check(state.group === 'team')}팀별</button>
+    <hr>
+    <div class="menu-sec">보기</div>
+    ${FILTERS.map(([key, label]) => `<button class="mi ${key !== 'all' ? STATUS[key].cls : ''}" data-filter="${key}" role="menuitemradio" aria-checked="${state.filter === key && !state.showHidden}">${check(state.filter === key && !state.showHidden)}<i class="fdot"></i>${label}<b>${c[key] || 0}</b></button>`).join('')}
+    <button class="mi" data-hidden-toggle>${check(state.showHidden)}닫은 세션<b>${h}</b></button>
+    <hr>
+    <button class="mi" data-close-ended ${n ? '' : 'disabled'} title="종료됐거나 일을 마치고 대기 중인 세션을 목록에서 숨겨요 (팀장 세션은 빼고)">끝난 세션 모두 닫기<b>${n}</b></button>`;
+  $('filters').hidden = state.menu !== 'view';
+  const active = state.showHidden ? `닫은 세션 ${h}개` : state.filter !== 'all' ? `${STATUS[state.filter].label}만` : '';
+  $('list-tools').innerHTML = active ? `<span class="chip-filter">${esc(active)}<button data-clear-filter title="필터 풀기" aria-label="필터 풀기">✕</button></span>` : '';
+  $('list-tools').hidden = !active;
+  $('view-btn').classList.toggle('on', !!active || state.group === 'team');
 }
 
 function cardHtml(s) {
@@ -155,14 +174,9 @@ function metaHtml(s, t, r) {
   return parts.length ? `<div class="meta">${parts.join('<span class="sep">·</span>')}</div>` : '';
 }
 
+/** 예전 목록 도구 줄 — 이제 보기 메뉴(renderFilters)가 함께 그린다 */
 function renderListTools() {
-  const n = closable().length;
-  const h = hiddenList().length;
-  $('list-tools').innerHTML = state.showHidden
-    ? `<span class="muted">닫은 세션 ${h}개</span><button class="link" data-hidden-toggle>‹ 목록으로</button>`
-    : `${n ? `<button class="link" data-close-ended title="종료됐거나 일을 마치고 대기 중인 세션 ${n}개를 목록에서 숨겨요 (팀장 세션은 빼고)">끝난 세션 모두 닫기 <b>${n}</b></button>` : '<span class="muted">끝난 세션 없음</span>'}${
-        h ? `<button class="link muted" data-hidden-toggle>닫은 세션 ${h}</button>` : ''
-      }`;
+  renderFilters();
 }
 
 function renderList() {
@@ -713,44 +727,58 @@ async function loadTeams() {
 
 // ---------- 상세 ----------
 
+/** 상세 머리 — 뒤로 · 상태 점 + 이름 · (떠 있으면) 멈추기 · ⋯ 메뉴. 나머지 정보·동작은 ⋯ 안에 둔다 */
 function renderHead(s) {
   const st = STATUS[s.status];
-  $('detail-head').innerHTML = `
-    <div class="h-top">
-      <button class="back" id="back" title="뒤로 (esc)">${ICON.back}${state.workspace ? esc((state.teams.find((x) => x.id === state.workspace) || {}).name || '개요') : '개요'}</button>
-      <span class="pill ${st.cls}">${st.label}</span>
-      <time>${s.statusAt ? ago(s.statusAt) : ''}</time>
-    </div>
-    <h2><span data-rename="session:${s.id}">${esc(s.title)}</span>${pencil(`session:${s.id}`)}${s.renamed ? `<small class="muted orig">원래 이름: ${esc(s.autoTitle)}</small>` : ''}</h2>
-    <div class="h-meta">
-      ${folderOf(s) ? `<span>${esc(folderOf(s))}</span>` : ''}
-      ${s.branch ? `<span class="branch">${esc(s.branch)}</span>` : ''}
-      <span>시작 ${s.startedAt ? new Date(s.startedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '-'}</span>
-      <span>지시 ${s.userTurns}번</span>
-      <span class="mode-pill ${esc(s.permissionMode || '')}" id="mode-now" title="대화 기록에 남은 마지막 권한 모드">권한 ${esc(s.permissionMode ? modeLabel(s.permissionMode) : '기록 없음')}</span>
-    </div>
-    ${usageHeadHtml(s)}
-    <div class="h-actions">
-      <select id="assign-team" title="팀">
-        <option value="">팀 없음</option>
-        ${state.teams.map((t) => `<optgroup label="${esc(t.name)}">${t.roles.map((r) => `<option value="${t.id}:${r.id}" ${s.member && s.member.teamId === t.id && s.member.roleId === r.id ? 'selected' : ''}>${esc(t.name)} · ${esc(r.name)}</option>`).join('')}</optgroup>`).join('')}
-      </select>
-      <select id="session-mode" class="mode-select" title="이 세션을 이어갈 때 쓸 권한 모드${s.sendMode === 'attach' ? ' — 지금 떠 있는 세션에는 다음에 이어갈 때부터 적용돼요' : ''}">
-        <option value="">권한: 기본값</option>
-        ${MODES.map(([v, l]) => `<option value="${v}" ${s.modeOverride === v ? 'selected' : ''}>권한: ${esc(l)}</option>`).join('')}
-      </select>
-      ${s.cwd && s.cwdShort !== '폴더 없음' ? '<button id="open-folder">폴더 열기</button>' : ''}
-      ${canAttach(s) ? `<button id="term-toggle" class="${termOpenFor(s) ? 'on' : ''}" title="앱 안 터미널에서 이 세션을 직접 다뤄요">${termOpenFor(s) ? '터미널 닫기' : '터미널 보기'}</button><button id="stop" class="danger">멈추기</button>` : ''}
-      <button id="copy-id">세션 ID 복사</button>
-      ${s.hidden ? '<button id="unhide-one">목록에 다시 보이기</button>' : '<button id="close-one" title="목록에서 숨겨요. 대화 기록은 그대로고, 새 활동이 생기면 다시 보여요">닫기</button>'}
-      <button id="trash-session" class="danger" title="세션을 목록에서 지우고 대화 기록은 휴지통으로 옮겨요">세션 삭제</button>
-    </div>
-`;
+  const head = $('detail-head');
+  // 메뉴를 펼쳐 두고 고르는 동안에는 다시 그리지 않는다 (선택 상자가 닫히지 않게)
+  if (state.menu === 'head' && head.dataset.sid === s.id) { renderComposerHint(s); return; }
+  head.dataset.sid = s.id;
+  const backTo = state.workspace ? (state.teams.find((x) => x.id === state.workspace) || {}).name || '개요' : '개요';
+  const started = s.startedAt ? new Date(s.startedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '-';
+  const info = [
+    ['상태', `${st.label}${s.statusAt ? ` · ${ago(s.statusAt)}` : ''}`],
+    folderOf(s) ? ['폴더', esc(folderOf(s))] : null,
+    s.branch ? ['브랜치', `<span class="branch">${esc(s.branch)}</span>`] : null,
+    ['시작', `${started} · 지시 ${s.userTurns}번`],
+    ['권한', `<span class="mode-pill ${esc(s.permissionMode || '')}" id="mode-now" title="대화 기록에 남은 마지막 권한 모드">${esc(s.permissionMode ? modeLabel(s.permissionMode) : '기록 없음')}</span>`],
+    s.renamed ? ['원래 이름', esc(s.autoTitle)] : null,
+  ].filter(Boolean);
+  const running = canAttach(s);
+  head.innerHTML = `
+    <div class="h-bar">
+      <button class="back" id="back" title="${esc(backTo)}(으)로 돌아가기 (esc)" aria-label="${esc(backTo)}(으)로 돌아가기">${ICON.back}</button>
+      <h2><span class="dot ${st.cls}" title="${st.label}${s.statusAt ? ` · ${ago(s.statusAt)}` : ''}"></span><span class="h-title" data-rename="session:${s.id}" title="${esc(s.title)} — 두 번 클릭해 이름 바꾸기">${esc(s.title)}</span>${pencil(`session:${s.id}`)}</h2>
+      ${running ? '<button id="stop" class="h-btn danger" title="세션을 멈춰요. 기록은 남고 다시 보내면 이어서 해요">멈추기</button>' : ''}
+      <div class="menu-wrap">
+        <button class="h-btn icon" data-menu-btn="head" title="정보·동작" aria-label="정보·동작" aria-haspopup="menu" aria-expanded="${state.menu === 'head'}">${ICON.more}</button>
+        <div class="menu" data-menu="head" role="menu" ${state.menu === 'head' ? '' : 'hidden'}>
+          <dl class="menu-info">${info.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+          ${usageHeadHtml(s)}
+          <hr>
+          <label class="menu-field"><span>팀</span><select id="assign-team">
+            <option value="">팀 없음</option>
+            ${state.teams.map((t) => `<optgroup label="${esc(t.name)}">${t.roles.map((r) => `<option value="${t.id}:${r.id}" ${s.member && s.member.teamId === t.id && s.member.roleId === r.id ? 'selected' : ''}>${esc(t.name)} · ${esc(r.name)}</option>`).join('')}</optgroup>`).join('')}
+          </select></label>
+          <label class="menu-field" title="이 세션을 이어갈 때 쓸 권한 모드${s.sendMode === 'attach' ? ' — 지금 떠 있는 세션에는 다음에 이어갈 때부터 적용돼요' : ''}"><span>권한</span><select id="session-mode" class="mode-select">
+            <option value="">기본값 따르기</option>
+            ${MODES.map(([v, l]) => `<option value="${v}" ${s.modeOverride === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+          </select></label>
+          <hr>
+          ${running ? `<button class="mi" id="term-toggle">${termOpenFor(s) ? '터미널 닫기' : '터미널 보기'}</button>` : ''}
+          ${s.cwd && folderOf(s) ? '<button class="mi" id="open-folder">Finder 에서 폴더 열기</button>' : ''}
+          <button class="mi keep" id="copy-id">세션 ID 복사</button>
+          <hr>
+          ${s.hidden ? '<button class="mi" id="unhide-one">목록에 다시 보이기</button>' : '<button class="mi" id="close-one" title="대화 기록은 그대로고, 새 활동이 생기면 다시 보여요">목록에서 닫기</button>'}
+          <button class="mi danger" id="trash-session" title="세션을 목록에서 지우고 대화 기록은 휴지통으로 옮겨요">세션 삭제…</button>
+        </div>
+      </div>
+    </div>`;
   $('back').onclick = () => select(null);
   const co = $('close-one');
   if (co) co.onclick = () => closeSessions([s.id], `「${oneLine(s.title, 40)}」 세션을 닫았어요`);
   const uo = $('unhide-one');
-  if (uo) uo.onclick = async () => { await reopenSessions([s.id]); renderHead({ ...s, hidden: false }); };
+  if (uo) uo.onclick = async () => { await reopenSessions([s.id]); closeMenus(); renderHead({ ...s, hidden: false }); };
   const uh = $('usage-head');
   if (uh) uh.addEventListener('toggle', () => (state.usageOpen = uh.open));
   const of = $('open-folder');
@@ -778,10 +806,38 @@ function renderHead(s) {
   $('trash-session').onclick = () => trashSession(s);
   $('copy-id').onclick = async (e) => {
     await api.copy(s.resumeId || s.id);
-    e.target.textContent = '복사됨';
+    e.target.textContent = '복사했어요';
     setTimeout(() => (e.target.textContent = '세션 ID 복사'), 1200);
   };
 }
+
+// ---------- ⋯ 메뉴 (상세 머리·사이드바 보기) ----------
+function closeMenus() {
+  if (!state.menu) return;
+  state.menu = null;
+  document.querySelectorAll('.menu').forEach((m) => (m.hidden = true));
+  document.querySelectorAll('[data-menu-btn]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-menu-btn]');
+  if (btn) {
+    const key = btn.dataset.menuBtn;
+    const open = state.menu !== key;
+    closeMenus();
+    if (open) {
+      state.menu = key;
+      const m = document.querySelector(`.menu[data-menu="${key}"]`);
+      if (m) m.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+    }
+    e.stopPropagation();
+    return;
+  }
+  if (!e.target.closest('.menu')) return closeMenus();
+  // 메뉴 안의 동작을 누르면 그 동작이 돈 뒤 닫는다 (복사처럼 결과를 보여 줄 것은 열어 둔다)
+  const mi = e.target.closest('.mi');
+  if (mi && !mi.classList.contains('keep')) setTimeout(closeMenus, 0);
+}, true);
 
 function renderTimeline(events, truncated) {
   // 이어진 도구 호출은 한 묶음으로 접는다
@@ -836,12 +892,11 @@ async function refreshDetail(force = false) {
   if (!force && key === state.lastTimelineKey) return;
   state.lastTimelineKey = key;
   const wrap = $('timeline-wrap');
-  const nearBottom = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80;
   const { events, truncated } = await api.timeline(s.id);
   if (state.selected !== s.id) return;
   renderTimeline(events, truncated);
-  $('foot-note').textContent = `${events.length}개 · ${clock(s.lastAt)} 갱신`;
-  if (force || ($('follow').checked && nearBottom) || ($('follow').checked && force)) wrap.scrollTop = wrap.scrollHeight;
+  // 채팅 앱처럼: 맨 아래에 있으면 새 메시지를 따라가고, 위로 올려 읽는 중이면 그대로 둔다
+  if (force || state.stick) toBottom();
 }
 
 // ---------- 보낸 말 바로 보이기 ----------
@@ -869,8 +924,7 @@ function addOutbox(sid, text) {
   state.outbox.push(o);
   if (state.selected === sid) {
     $('timeline').insertAdjacentHTML('beforeend', outboxHtml(sid).split('</li>').filter(Boolean).pop() + '</li>');
-    const wrap = $('timeline-wrap');
-    wrap.scrollTop = wrap.scrollHeight;
+    toBottom();
   }
   return o;
 }
@@ -882,6 +936,8 @@ function dropOutbox(o) {
 function select(id) {
   if (termPanel && termPanel.sessionId !== id) closeTermPanel(false);
   if (id !== state.selected) state.askKey = null;
+  if (id !== state.selected) { state.stick = true; $('to-latest').hidden = true; }
+  closeMenus();
   state.selected = id;
   state.editing = null;
   state.lastTimelineKey = null;
@@ -1287,7 +1343,7 @@ document.addEventListener('click', (e) => {
     renderFilters();
     return renderList();
   }
-  if (e.target.closest('[data-clear-filter]')) { state.filter = 'all'; state.query = ''; $('search').value = ''; renderFilters(); return renderList(); }
+  if (e.target.closest('[data-clear-filter]')) { state.filter = 'all'; state.showHidden = false; state.query = ''; $('search').value = ''; renderFilters(); return renderList(); }
   if (e.target.closest('[data-new-task]')) return openNewTask();
   if (e.target.closest('[data-ws-old]')) { state.wsShowOld = !state.wsShowOld; return renderWorkspace(); }
   if (e.target.closest('[data-old-toggle]')) { state.oldOpen = !state.oldOpen; return renderList(); }
@@ -1309,12 +1365,13 @@ document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-group]');
   if (g) {
     state.group = g.dataset.group;
-    document.querySelectorAll('[data-group]').forEach((b) => b.classList.toggle('on', b === g));
+    renderFilters();
     return renderList();
   }
   const f = e.target.closest('[data-filter]');
   if (f) {
     state.filter = f.dataset.filter;
+    state.showHidden = false;
     renderFilters();
     renderList();
     if (f.classList.contains('tile')) select(null);
@@ -1329,13 +1386,22 @@ $('search').addEventListener('input', (e) => {
   renderList();
 });
 
+function toBottom() {
+  const w = $('timeline-wrap');
+  w.scrollTop = w.scrollHeight;
+  state.stick = true;
+  $('to-latest').hidden = true;
+}
 $('timeline-wrap').addEventListener('scroll', () => {
   const w = $('timeline-wrap');
-  if (w.scrollHeight - w.scrollTop - w.clientHeight > 200) $('follow').checked = false;
+  state.stick = w.scrollHeight - w.scrollTop - w.clientHeight < 80;
+  $('to-latest').hidden = state.stick; // 위로 올려 읽는 동안만 보인다
 });
+$('to-latest').onclick = toBottom;
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.activeElement && document.activeElement.closest('.term-host')) return; // 터미널 안의 Esc 는 세션으로
+  if (e.key === 'Escape' && state.menu) return closeMenus();
   if (e.key === 'Escape' && state.editing) return cancelEdit();
   if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); openSettings(); return; }
   if (e.key === 'Escape' && !$('task-dialog').open && !$('team-dialog').open && !$('term-dialog').open && !$('settings-dialog').open) {
@@ -1368,7 +1434,6 @@ api.home().then((h) => (window.FORGE_HOME = h));
 api.onLimits((l) => { state.limits = l; paintLimits(); });
 api.onHotReloaded((v) => toast(`새 버전을 적용했어요 (${v})`));
 $('search').value = state.query || '';
-document.querySelectorAll('[data-group]').forEach((b) => b.classList.toggle('on', b.dataset.group === state.group));
 setInterval(checkAuth, 60000);
 window.addEventListener('focus', checkAuth);
 api.list().then(onSessions);
