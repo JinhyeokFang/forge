@@ -199,6 +199,7 @@ function summarize(file, size) {
     cwd: null,
     branch: null,
     title: null,
+    customTitle: null, // 사람이 붙인 이름(-n·/rename) — 복사본이 자동 이름을 새로 받아도 이것을 지킨다
     firstPrompt: null,
     lastPrompt: null,
     lastText: null,
@@ -226,7 +227,7 @@ function summarize(file, size) {
 
   const openTools = new Map();
   for (const r of tail) {
-    if (r.type === 'custom-title' && r.customTitle) s.title = r.customTitle;
+    if (r.type === 'custom-title' && r.customTitle) { s.title = r.customTitle; s.customTitle = r.customTitle; }
     else if (r.type === 'agent-name' && r.agentName && !s.title) s.title = r.agentName;
     if (r.isSidechain) continue;
     if (r.permissionMode) s.permissionMode = r.permissionMode;
@@ -453,7 +454,9 @@ function listSessions({ days = 7 } = {}) {
       copies,
       startedAt: members.reduce((t, m) => (m.startedAt && (!t || m.startedAt < t) ? m.startedAt : t), null),
       firstPrompt: (origin && origin.firstPrompt) || s.firstPrompt,
-      title: (l && l.name) || s.title,
+      // 이름: 사람이 붙인 이름 > 원래 세션의 이름 > 지금 프로세스 이름. 이어 보낼 때 생긴 복사본은 자동 이름을 새로 받는데,
+      // 그걸 따르면 보낼 때마다 제목이 바뀌어 다른 세션처럼 보인다
+      title: s.customTitle || (origin && origin !== s && ((live.get(root) && live.get(root).name) || origin.title)) || (l && l.name) || s.title,
       cwd: (l && l.cwd) || s.cwd,
       cwdShort: shortPath((l && l.cwd) || s.cwd),
       pid: l ? l.pid : null,
@@ -486,6 +489,19 @@ function transcriptFile(id) {
   if (known && fs.existsSync(known)) return known;
   const files = findTranscripts(3650 * 24 * 3600 * 1000).filter((f) => path.basename(f, '.jsonl') === id);
   return files[0] || null;
+}
+
+/** 묶인 복사본까지 모든 기록 파일 — 지울 때 하나라도 남으면 그 복사본이 목록에 다시 나타난다 */
+function transcriptFilesOf(ids, near) {
+  const want = new Set((ids || []).filter(Boolean));
+  const out = new Set();
+  // 복사본은 보통 같은 폴더(같은 작업 폴더)에 있다
+  if (near) for (const id of want) { const f = path.join(path.dirname(near), `${id}.jsonl`); if (fs.existsSync(f)) out.add(f); }
+  const found = new Set([...out].map((f) => path.basename(f, '.jsonl')));
+  if ([...want].some((id) => !found.has(id))) {
+    for (const f of findTranscripts(3650 * 24 * 3600 * 1000)) if (want.has(path.basename(f, '.jsonl'))) out.add(f);
+  }
+  return [...out];
 }
 
 function timeline(id, { limit = 400 } = {}) {
@@ -621,6 +637,6 @@ function truncateTranscript(file, uuid) {
 
 module.exports = {
   lineageOf, getImage, listSessions, timeline, cleanUserText, toolSummary, queuedPromptOf, pendingQueue, CLAUDE_DIR,
-  transcriptFile, cutIndex, forkTranscript, truncateTranscript,
+  transcriptFile, transcriptFilesOf, cutIndex, readLive, forkTranscript, truncateTranscript,
   hideSessions, unhideSessions, readHidden, hiddenFile,
 };

@@ -48,6 +48,7 @@ const state = {
   settings: { permissionMode: 'bypassPermissions', sessionModes: {} },
   oldOpen: false, // 목록 아래 '지난 세션' 펼침
   showHidden: false, // 닫은 세션 보기
+  outbox: [], // 보냈지만 아직 대화 기록에 안 들어온 말 { sid, text, at } — 보내자마자 타임라인에 보인다
 };
 // 핫 리로드로 화면을 새로 읽어도 보던 곳을 유지한다
 const KEEP = ['selected', 'filter', 'group', 'query', 'workspace', 'oldOpen'];
@@ -785,7 +786,8 @@ function renderTimeline(events, truncated) {
     }</summary>${rows}</details></li>`;
   });
   state.userTexts = new Map(events.filter((e) => e.kind === 'user' && e.uuid).map((e) => [e.uuid, e.text]));
-  $('timeline').innerHTML = (truncated ? '<li class="ev note">이전 기록은 생략했어요</li>' : '') + html.join('');
+  settleOutbox(events);
+  $('timeline').innerHTML = (truncated ? '<li class="ev note">이전 기록은 생략했어요</li>' : '') + html.join('') + outboxHtml(state.selected);
   $('timeline').querySelectorAll('details').forEach((d) =>
     d.addEventListener('toggle', () => (d.open ? state.openGroups.add(d.dataset.key) : state.openGroups.delete(d.dataset.key))),
   );
@@ -808,6 +810,41 @@ async function refreshDetail(force = false) {
   renderTimeline(events, truncated);
   $('foot-note').textContent = `${events.length}개 · ${clock(s.lastAt)} 갱신`;
   if (force || ($('follow').checked && nearBottom) || ($('follow').checked && force)) wrap.scrollTop = wrap.scrollHeight;
+}
+
+// ---------- 보낸 말 바로 보이기 ----------
+// 끝난 세션은 claude 가 새로 떠서 기록을 쓰기까지 몇 초 걸린다. 그동안 보낸 말을 「보내는 중」으로 먼저 보여 준다
+const OUTBOX_MS = 3 * 60 * 1000;
+const squash = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+// 첨부 안내가 끝에 붙어 기록되므로 앞부분이 같으면 같은 말로 본다
+const sameText = (logged, sent) => squash(logged).startsWith(squash(sent).slice(0, 80));
+function settleOutbox(events) {
+  const now = Date.now();
+  state.outbox = state.outbox.filter((o) => {
+    if (now - o.at > OUTBOX_MS) return false;
+    if (o.sid !== state.selected) return true;
+    return !events.some((e) => e.kind === 'user' && (e.at || 0) >= o.at - 5000 && sameText(e.text, o.text));
+  });
+}
+function outboxHtml(sid) {
+  return state.outbox
+    .filter((o) => o.sid === sid)
+    .map((o) => `<li class="ev user pending sending"><div class="bubble"><span class="tag">보내는 중</span>${esc(o.text).replace(/\n/g, '<br>')}</div><time>${clock(o.at)}</time></li>`)
+    .join('');
+}
+function addOutbox(sid, text) {
+  const o = { sid, text, at: Date.now() };
+  state.outbox.push(o);
+  if (state.selected === sid) {
+    $('timeline').insertAdjacentHTML('beforeend', outboxHtml(sid).split('</li>').filter(Boolean).pop() + '</li>');
+    const wrap = $('timeline-wrap');
+    wrap.scrollTop = wrap.scrollHeight;
+  }
+  return o;
+}
+function dropOutbox(o) {
+  state.outbox = state.outbox.filter((x) => x !== o);
+  if (state.selected === o.sid) { state.lastTimelineKey = null; refreshDetail(); }
 }
 
 function select(id) {
@@ -1048,8 +1085,12 @@ $('composer').addEventListener('submit', async (e) => {
   try {
     const attachments = await composerTray.prepare((m) => ($('composer-send').textContent = m));
     $('composer-send').textContent = '보내는 중…';
-    const r = await api.send(s.id, text || '첨부한 파일을 봐 주세요.', attachments);
-    if (r.ok) { $('composer-text').value = ''; composerTray.clear(); }
+    const msg = text || '첨부한 파일을 봐 주세요.';
+    const sent = addOutbox(s.id, msg);
+    $('composer-text').value = '';
+    const r = await api.send(s.id, msg, attachments);
+    if (r.ok) composerTray.clear();
+    else { dropOutbox(sent); if (!$('composer-text').value) $('composer-text').value = text; }
     showResult(r, s);
   } finally {
     $('composer-send').disabled = false;

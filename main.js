@@ -529,11 +529,25 @@ ipcMain.handle('sessions:trash', async (_e, id) => {
   if (!s || !s.file) return { ok: false, message: '세션을 찾지 못했어요' };
   const st = await ensureStopped(s);
   if (!st.ok) return st;
+  // 묶인 다른 복사본이 Claude 앱·터미널에 열려 있으면 그쪽이 계속 쓰고 있으니 지우지 않는다
+  const live = S.readLive();
+  const held = (s.copies || []).find((c) => live.has(c) && live.get(c).kind !== 'bg');
+  if (held) return { ok: false, code: 'error', message: 'Claude 앱이나 터미널에서 열려 있는 세션이에요. 그쪽에서 닫은 뒤에 지울 수 있어요.' };
+  // 백그라운드에 남아 있는 다른 복사본도 멈춘다 (안 멈추면 지운 뒤 기록을 다시 써서 되살아난다)
+  for (const c of s.copies || []) {
+    const l = live.get(c);
+    if (l && l.kind === 'bg' && c !== (s.agent && s.agent.id && s.resumeId)) await runner.stop(l.jobId || c.slice(0, 8));
+  }
+  // 이어 보내며 생긴 복사본까지 모두 지운다 — 지금 파일만 지우면 원래 세션이 목록에 다시 나타난다
+  const files = S.transcriptFilesOf([...(s.copies || []), s.id, s.resumeId], s.file);
+  if (!files.includes(s.file)) files.push(s.file);
   try {
-    await shell.trashItem(s.file);
-    // 서브에이전트 기록 등 같은 이름의 폴더도 함께
-    const dir = s.file.replace(/\.jsonl$/, '');
-    if (fs.existsSync(dir)) await shell.trashItem(dir);
+    for (const f of files) {
+      if (fs.existsSync(f)) await shell.trashItem(f);
+      // 서브에이전트 기록 등 같은 이름의 폴더도 함께
+      const dir = f.replace(/\.jsonl$/, '');
+      if (fs.existsSync(dir)) await shell.trashItem(dir);
+    }
   } catch (e) {
     return { ok: false, message: `휴지통으로 옮기지 못했어요: ${e.message}` };
   }

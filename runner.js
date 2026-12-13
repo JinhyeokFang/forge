@@ -258,7 +258,10 @@ async function send(session, text, { addDirs = [], writer = null } = {}) {
     return seen ? { ok: true, message: '세션에 보냈어요' } : { ok: false, code: 'error', message: '보냈지만 대화 기록에서 확인하지 못했어요. 상세 화면의 「터미널」 패널로 확인해 주세요.' };
   }
   // 복사본으로 묶인 세션은 가장 최근 복사본을 이어 간다 — 원래 ID 로 이으면 옛 지점에서 또 갈라진다
-  return resumeInBackground(session.resumeId || session.id, session.cwd, text, addDirs, { modeKey: session.id });
+  const r = await resumeInBackground(session.resumeId || session.id, session.cwd, text, addDirs, { modeKey: session.id });
+  // claude 는 끝난 세션을 이어도 새 ID 로 복사해 띄운다. 목록에선 한 줄로 묶이니 복사본 이야기는 하지 않는다
+  if (r.ok) r.message = session.status === 'ended' ? '이어서 보냈어요' : '보냈어요 · 앱에서 연 창과 따로 백그라운드에서 이어가요';
+  return r;
 }
 
 async function stop(shortId) {
