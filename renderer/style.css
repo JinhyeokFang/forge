@@ -892,5 +892,5 @@ input.rename { font: inherit; color: var(--text); background: var(--field); bord
 
 /* ↓ 최신으로 */
 .latest-dock { position: relative; height: 0; flex: none; }
-#to-latest { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); height: 28px; padding: 0 12px; border: none; border-radius: 14px; background: var(--raised); color: var(--text); font-size: 12px; box-shadow: var(--shadow-pop); z-index: 5; }
+#to-latest { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); height: 28px; padding: 0 12px; border: none; border-radius: 14px; background: color-mix(in srgb, var(--raised), var(--text) 7%); color: var(--accent); font-weight: 500; font-size: 12px; box-shadow: var(--shadow-pop); z-index: 5; }
 #to-latest:hover { background: color-mix(in srgb, var(--raised), var(--text) 6%); }

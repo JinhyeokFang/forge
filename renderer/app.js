@@ -955,7 +955,8 @@ function dropOutbox(o) {
 function select(id) {
   if (termPanel && termPanel.sessionId !== id) closeTermPanel(false);
   if (id !== state.selected) state.askKey = null;
-  if (id !== state.selected) { state.stick = true; $('to-latest').hidden = true; }
+  // 세션을 열거나 바꾸면 항상 맨 아래(최신)에서 시작한다
+  if (id !== state.selected || !state.selected) { state.stick = true; userScrollAt = 0; $('to-latest').hidden = true; }
   closeMenus();
   state.selected = id;
   state.editing = null;
@@ -1448,12 +1449,28 @@ function toBottom() {
   state.stick = true;
   $('to-latest').hidden = true;
 }
+// 따라가기를 멈추는 건 사람이 직접 스크롤할 때뿐 — 내용이 다시 그려지거나 패널이 열려 생기는 스크롤로는 멈추지 않는다
+let userScrollAt = 0;
+const markUserScroll = () => (userScrollAt = Date.now());
+['wheel', 'mousedown', 'touchstart'].forEach((ev) => $('timeline-wrap').addEventListener(ev, markUserScroll, { passive: true }));
+$('timeline-wrap').addEventListener('keydown', markUserScroll);
 $('timeline-wrap').addEventListener('scroll', () => {
   const w = $('timeline-wrap');
-  state.stick = w.scrollHeight - w.scrollTop - w.clientHeight < 80;
+  const atBottom = w.scrollHeight - w.scrollTop - w.clientHeight < 80;
+  if (atBottom) state.stick = true;
+  else if (Date.now() - userScrollAt < 800) state.stick = false;
+  else if (state.stick) w.scrollTop = w.scrollHeight;
   $('to-latest').hidden = state.stick; // 위로 올려 읽는 동안만 보인다
 });
 $('to-latest').onclick = toBottom;
+// 이미지·도구 묶음이 늦게 그려지거나 패널이 열려 높이가 바뀌어도, 따라가는 중이면 맨 아래를 지킨다
+const keepBottom = () => {
+  if (!state.stick || $('detail').hidden) return;
+  const w = $('timeline-wrap');
+  w.scrollTop = w.scrollHeight;
+};
+new ResizeObserver(keepBottom).observe($('timeline'));
+new ResizeObserver(keepBottom).observe($('timeline-wrap'));
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.activeElement && document.activeElement.closest('.term-host')) return; // 터미널 안의 Esc 는 세션으로

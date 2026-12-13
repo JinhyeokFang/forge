@@ -15,6 +15,12 @@
       : { background: '#fbfbfa', foreground: '#1d1d1f', cursor: '#5b5bd6', selectionBackground: '#d8d8f4' };
   }
 
+  // 다크·라이트를 바꾸면 떠 있는 터미널 색도 바로 따라간다
+  const shown = new Set();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    for (const xt of shown) xt.options.theme = theme();
+  });
+
   /**
    * container 안에 터미널을 띄운다.
    * spec: { kind: 'attach', shortId } | { kind: 'trust', cwd } | { kind: 'login' }
@@ -36,6 +42,7 @@
     const fit = new FitAddon.FitAddon();
     xt.loadAddon(fit);
     xt.open(container);
+    shown.add(xt);
     try { fit.fit(); } catch { /* 아직 크기 없음 */ }
 
     let gotData;
@@ -60,6 +67,7 @@
         ro.disconnect();
         live.delete(key);
         if (!h.exited) api.termClose(key);
+        shown.delete(xt);
         xt.dispose();
         container.innerHTML = '';
       },
