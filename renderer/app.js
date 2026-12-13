@@ -1018,7 +1018,7 @@ const STOP_NOTE = (s) => (s.status !== 'ended' ? '\n\n세션이 떠 있어서 �
 async function rewindAt(uuid) {
   const s = state.sessions.find((x) => x.id === state.selected);
   if (!s) return;
-  const text = oneLine((state.userTexts && state.userTexts.get(uuid)) || '', 60);
+  const text = oneLine(splitAttachments((state.userTexts && state.userTexts.get(uuid)) || '').body || '첨부만 보낸 메시지', 60);
   if (!confirm(`「${text}」 메시지와 그 뒤의 대화 기록을 지울까요?\n\n지우기 전 원본 기록은 휴지통에 남아요.${STOP_NOTE(s)}`)) return;
   const r = await api.rewind(s.id, uuid);
   if (r.ok) {
