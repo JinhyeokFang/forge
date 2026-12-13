@@ -47,11 +47,13 @@ function readRecords(file, size, { fromStart = false, maxBytes = TAIL_BYTES } = 
 
 // ---------- 텍스트 다듬기 ----------
 
-const HIDDEN_TAGS = /<(system-reminder|command-message|command-args|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|pasted_content[^>]*)>[\s\S]*?<\/(system-reminder|command-message|command-args|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|pasted_content[^>]*)>/g;
+const HIDDEN_TAGS = /<(system-reminder|command-message|command-args|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>[\s\S]*?<\/(system-reminder|command-message|command-args|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr)>/g;
 
 function cleanUserText(text) {
   if (!text) return '';
-  let t = text.replace(HIDDEN_TAGS, '');
+  // 떠 있는 세션에 붙여 넣은 말(Forge 가 보낸 지시 포함)은 <pasted_content> 로 감싸여 남는다 — 안의 내용이 사용자가 보낸 말이다
+  let t = text.replace(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content[^>]*>/g, (_, c) => c.trim());
+  t = t.replace(HIDDEN_TAGS, '');
   t = t.replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, (_, c) => `$ ${c.trim()}`);
   t = t.replace(/<command-name>([\s\S]*?)<\/command-name>/g, (_, c) => c.trim());
   t = t.replace(/<[a-z-]+-event>[\s\S]*?<\/[a-z-]+-event>/g, '');

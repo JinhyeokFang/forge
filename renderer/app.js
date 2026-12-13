@@ -839,6 +839,24 @@ document.addEventListener('click', (e) => {
   if (mi && !mi.classList.contains('keep')) setTimeout(closeMenus, 0);
 }, true);
 
+/** 보낸 말 끝에 붙은 첨부 안내(main.js withAttachments)는 글 대신 그림·동영상으로 보여 준다. 동영상에서 뽑은 프레임은 빼고 원본만 */
+const ATTACH_MARK = '\n---\n첨부 파일 (Read 도구로 열어서 보세요):';
+function splitAttachments(text) {
+  const t = String(text || '');
+  const i = t.indexOf(ATTACH_MARK);
+  if (i < 0) return { body: t, media: '' };
+  const paths = [];
+  for (const line of t.slice(i + ATTACH_MARK.length).split('\n')) {
+    const mm = line.match(/^- (?:이미지|동영상|파일) .*?: (\/.+)$/);
+    if (mm) paths.push(mm[1].trim());
+  }
+  const names = paths.map((p) => p.split('/').pop().replace(/^[a-z0-9]{6}-/, ''));
+  return {
+    body: t.slice(0, i).trim(),
+    media: ForgeMedia.previews(paths.join('\n')) + (paths.length ? `<div class="attach-names muted small">첨부 ${paths.length}개 · ${esc(names.join(', '))}</div>` : ''),
+  };
+}
+
 function renderTimeline(events, truncated) {
   // 이어진 도구 호출은 한 묶음으로 접는다
   const blocks = [];
@@ -855,7 +873,8 @@ function renderTimeline(events, truncated) {
       const acts = b.uuid
         ? `<div class="msg-actions"><button type="button" data-edit="${esc(b.uuid)}" title="이 메시지를 고쳐 그 지점에서 갈라진 새 세션으로 보내요">✎ 수정</button><button type="button" data-rewind="${esc(b.uuid)}" class="danger" title="이 메시지와 그 뒤 기록을 지워요">⟲ 여기부터 지우기</button></div>`
         : '';
-      return `<li class="ev user ${b.pending ? 'pending' : ''}" ${b.uuid ? `data-uuid="${esc(b.uuid)}"` : ''}><div class="bubble">${tag}${esc(b.text).replace(/\n/g, '<br>')}${ForgeMedia.thumbs(b.images)}${ForgeMedia.previews(b.text)}</div>${acts}<time>${clock(b.at)}</time></li>`;
+      const m = splitAttachments(b.text);
+      return `<li class="ev user ${b.pending ? 'pending' : ''}" ${b.uuid ? `data-uuid="${esc(b.uuid)}"` : ''}><div class="bubble">${tag}${esc(m.body).replace(/\n/g, '<br>')}${ForgeMedia.thumbs(b.images)}${ForgeMedia.previews(m.body)}${m.media}</div>${acts}<time>${clock(b.at)}</time></li>`;
     }
     if (b.kind === 'assistant') return `<li class="ev assistant"><div class="md">${renderMarkdown(b.text)}</div>${ForgeMedia.previews(b.text)}<time>${clock(b.at)}</time></li>`;
     const key = `${b.at}-${i}`;
