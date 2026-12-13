@@ -91,6 +91,8 @@ function clock(ms) {
   const d = new Date(ms);
   return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
+/** 목록에 보일 폴더 이름 — Claude 앱 임시 폴더('폴더 없음')는 보이지 않는다 */
+const folderOf = (s) => (s && s.cwdShort && s.cwdShort !== '폴더 없음' ? s.cwdShort : '');
 function oneLine(s, n = 120) {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
@@ -140,9 +142,17 @@ function cardHtml(s) {
             ? `<button class="row-x show" data-unhide="${s.id}" title="목록에 다시 보이기">보이기</button>`
             : s.status === 'working' ? '<span class="row-x pad" aria-hidden="true">✕</span>' : `<button class="row-x" data-close="${s.id}" title="닫기 — 목록에서 숨겨요. 대화 기록은 그대로고, 새 활동이 생기면 다시 보여요" aria-label="닫기">✕</button>`
         }</div>
-        <div class="meta">${t ? `<span class="team-badge" style="--c:${esc(t.color)}">${esc(t.name)}${r ? ` · ${esc(r.name)}` : ''}</span> ` : ''}${esc(s.cwdShort || '')}${s.branch ? ` · <span class="branch">${esc(s.branch)}</span>` : ''}</div>
+        ${metaHtml(s, t, r)}
         <div class="snippet${asking ? ' q' : ''}">${esc(oneLine(snippet, 110))}</div>
       </li>`;
+}
+
+function metaHtml(s, t, r) {
+  const parts = [];
+  if (t) parts.push(`<span class="team-badge" style="--c:${esc(t.color)}">${esc(t.name)}${r ? ` · ${esc(r.name)}` : ''}</span>`);
+  if (folderOf(s)) parts.push(esc(folderOf(s)));
+  if (s.branch) parts.push(`<span class="branch">${esc(s.branch)}</span>`);
+  return parts.length ? `<div class="meta">${parts.join('<span class="sep">·</span>')}</div>` : '';
 }
 
 function renderListTools() {
@@ -177,7 +187,7 @@ function renderList() {
     return;
   }
   if (!items.length) {
-    $('list').innerHTML = `<li class="empty">${state.showHidden ? '닫은 세션이 없어요' : state.sessions.length ? '조건에 맞는 세션이 없어요' : '최근 7일 동안 세션이 없어요'}</li>`;
+    $('list').innerHTML = `<li class="empty">${emptyText()}</li>`;
     return;
   }
   // 검색·필터 중이거나 닫은 세션을 볼 때는 다 펼친다. 기본 목록만 오래 쉬는 세션을 접는다
@@ -193,6 +203,16 @@ function renderList() {
     (old.length
       ? `<li class="group-head old" data-old-toggle><button class="fold" aria-label="${open ? '접기' : '펼치기'}">${open ? '▾' : '▸'}</button>지난 세션<b>${old.length}</b></li>${open ? old.map(cardHtml).join('') : ''}`
       : '');
+}
+
+const EMPTY_BY_FILTER = { needsInput: '답을 기다리는 세션이 없어요', working: '지금 작업 중인 세션이 없어요', idle: '대기 중인 세션이 없어요', ended: '종료된 세션이 없어요' };
+function emptyText() {
+  if (state.showHidden) return '닫은 세션이 없어요';
+  if (!state.sessions.length) return '최근 7일 동안 세션이 없어요<br><button class="link" data-new-task>새 작업 시작하기</button>';
+  const reset = '<br><button class="link" data-clear-filter>전체 보기</button>';
+  if (state.query.trim()) return `「${esc(oneLine(state.query, 30))}」와 맞는 세션이 없어요${reset}`;
+  if (state.filter !== 'all') return `${EMPTY_BY_FILTER[state.filter]}${reset}`;
+  return '보이는 세션이 없어요';
 }
 
 /** 닫기 — 되돌리기 토스트와 함께 */
@@ -402,7 +422,7 @@ function renderOverview() {
     ${
       todays.length
         ? `<ul class="today">${todays
-            .map((s) => `<li data-id="${s.id}"><time>${clock(s.startedAt)}–${clock(s.lastAt)}</time><b>${esc(s.title)}</b><span>${esc(s.cwdShort || '')}</span></li>`)
+            .map((s) => `<li data-id="${s.id}"><time>${clock(s.startedAt)}–${clock(s.lastAt)}</time><b>${esc(s.title)}</b><span>${esc(folderOf(s))}</span></li>`)
             .join('')}</ul>`
         : '<p class="muted">오늘 활동한 세션이 없어요.</p>'
     }`;
@@ -418,18 +438,20 @@ function teamsHtml() {
       const roles = t.roles
         .map((r) => {
           const list = mine.filter((s) => s.member.roleId === r.id);
-          return `<li><span class="role">${esc(r.name)}${r.id === t.leadRoleId ? ' <em>팀장</em>' : ''}</span><span class="dots">${
-            list.length ? list.map((s) => `<button class="dot ${STATUS[s.status].cls}" data-id="${s.id}" title="${esc(s.title)} · ${STATUS[s.status].label}"></button>`).join('') : '<span class="muted">-</span>'
-          }</span></li>`;
+          const live = list.filter(paneWorthy).sort(byActivity);
+          const rest = list.length - live.length;
+          return `<li><span class="role">${esc(r.name)}${leadTag(t, r)}</span><span class="dots">${
+            live.map((s) => `<button class="dot ${STATUS[s.status].cls}" data-id="${s.id}" title="${esc(s.title)} · ${STATUS[s.status].label}"></button>`).join('')
+          }${rest ? `<span class="more" title="끝났거나 닫은 세션">${live.length ? '+' : '지난 '}${rest}</span>` : ''}${list.length ? '' : '<span class="muted">-</span>'}</span></li>`;
         })
         .join('');
       const busy = mine.filter((s) => s.status === 'working').length;
       const need = mine.filter((s) => s.status === 'needsInput').length;
       return `<section class="team-card" style="--c:${esc(t.color)}">
-        <header><span><b class="ws-link" data-workspace="${t.id}" data-rename="team:${t.id}">${esc(t.name)}</b>${pencil(`team:${t.id}`)}</span><span class="muted">${busy ? `작업 중 ${busy}` : ''}${need ? ` · 입력 필요 ${need}` : ''}</span></header>
+        <header><span><b class="ws-link" data-workspace="${t.id}" data-rename="team:${t.id}" title="워크스페이스 열기">${esc(t.name)}</b>${pencil(`team:${t.id}`)}</span><span class="muted">${[need ? `입력 필요 ${need}` : '', busy ? `작업 중 ${busy}` : ''].filter(Boolean).join(' · ')}</span></header>
         ${t.description ? `<p class="muted">${esc(t.description)}</p>` : ''}
         <ul class="roles">${roles}</ul>
-        <footer><button class="primary" data-team-task="${t.id}">일 맡기기</button><button data-team-edit="${t.id}">수정</button></footer>
+        <footer><button class="primary" data-team-task="${t.id}">일 맡기기</button><button data-workspace="${t.id}">워크스페이스</button><button data-team-edit="${t.id}">수정</button></footer>
       </section>`;
     })
     .join('')}</div>`;
@@ -438,6 +460,12 @@ function teamsHtml() {
 // ---------- 팀 워크스페이스 (herdr 처럼 팀원 세션을 타일로) ----------
 
 const paneCache = new Map(); // sessionId -> { key, events }
+/** 타일·점으로 보일 세션 — 닫지 않았고, 움직이고 있거나 최근에 쉰 세션 */
+const paneWorthy = (s) => !s.hidden && (s.status !== 'ended' || Date.now() - (s.lastAt || 0) < RECENT_MS);
+const RANK = { needsInput: 0, working: 1, idle: 2, ended: 3 };
+const byActivity = (a, b) => RANK[a.status] - RANK[b.status] || (b.lastAt || 0) - (a.lastAt || 0);
+/** 역할 이름이 이미 '팀장' 이면 표시를 겹치지 않는다 */
+const leadTag = (t, r) => (r.id === t.leadRoleId && r.name.trim() !== '팀장' ? ' <em>팀장</em>' : '');
 function paneEventsHtml(events) {
   const tail = events.slice(-14);
   return tail
@@ -454,13 +482,16 @@ function renderWorkspace() {
   const members = state.sessions.filter((x) => x.member && x.member.teamId === t.id);
   const c = (k) => members.filter((x) => x.status === k).length;
   const panes = [];
+  let older = 0;
   for (const r of t.roles) {
-    const list = members.filter((x) => x.member.roleId === r.id);
+    const all = members.filter((x) => x.member.roleId === r.id);
+    const list = state.wsShowOld ? all.filter((x) => !x.hidden).sort(byActivity) : all.filter(paneWorthy).sort(byActivity);
+    older += all.length - list.length;
     for (const m of list) panes.push({ r, m });
     if (!list.length) panes.push({ r, m: null });
   }
   const ws = $('workspace');
-  const sig = panes.map((p) => (p.m ? `${p.m.id}:${p.m.status}:${p.m.lastAt}` : `empty:${p.r.id}`)).join('|') + `|${t.name}|${t.color}`;
+  const sig = panes.map((p) => (p.m ? `${p.m.id}:${p.m.status}:${p.m.lastAt}` : `empty:${p.r.id}`)).join('|') + `|${t.name}|${t.color}|${older}|${state.wsShowOld}`;
   if (ws.dataset.sig === sig) return;
   // 타일 안에서 쓰던 입력은 지키며 다시 그린다
   const drafts = {};
@@ -472,7 +503,8 @@ function renderWorkspace() {
     <header class="ws-head">
       <span class="swatch big"></span>
       <div><h2><span data-rename="team:${t.id}">${esc(t.name)}</span>${pencil(`team:${t.id}`)}</h2><p class="muted">${esc(t.description || t.cwd || '')}</p></div>
-      <span class="ws-stats">${c('needsInput') ? `<span class="pill needs">입력 필요 ${c('needsInput')}</span>` : ''}${c('working') ? `<span class="pill working">작업 중 ${c('working')}</span>` : ''}<span class="pill">팀원 ${members.length}</span></span>
+      <span class="ws-stats">${c('needsInput') ? `<span class="pill needs">입력 필요 ${c('needsInput')}</span>` : ''}${c('working') ? `<span class="pill working">작업 중 ${c('working')}</span>` : ''}</span>
+      ${older || state.wsShowOld ? `<button class="ghost" data-ws-old>${state.wsShowOld ? '지난 세션 숨기기' : `지난 세션 ${older}개 보기`}</button>` : ''}
       <button class="primary" data-team-task="${t.id}">일 맡기기</button>
       <button class="ghost" data-team-edit="${t.id}">팀 수정</button>
       <button class="ghost" data-ws-close>닫기</button>
@@ -481,11 +513,11 @@ function renderWorkspace() {
       ${panes
         .map(({ r, m }) => {
           if (!m)
-            return `<section class="pane empty"><header><b data-rename="role:${t.id}:${r.id}">${esc(r.name)}</b>${pencil(`role:${t.id}:${r.id}`)}${r.id === t.leadRoleId ? '<em>팀장</em>' : ''}</header><div class="pane-body"><p class="muted">이 역할로 띄운 세션이 없어요.</p><button class="ghost" data-role-start="${t.id}:${r.id}">이 역할로 시작</button></div></section>`;
+            return `<section class="pane empty"><header><b data-rename="role:${t.id}:${r.id}">${esc(r.name)}</b>${pencil(`role:${t.id}:${r.id}`)}${leadTag(t, r)}</header><div class="pane-body"><p class="muted">지금 이 역할로 도는 세션이 없어요.</p><button class="ghost" data-role-start="${t.id}:${r.id}">이 역할로 시작</button></div></section>`;
           const st = STATUS[m.status];
           const cached = paneCache.get(m.id);
           return `<section class="pane ${st.cls}" data-pane-id="${m.id}">
-            <header><span class="dot ${st.cls}"></span><b data-rename="role:${t.id}:${r.id}" title="두 번 클릭해 역할 이름 바꾸기">${esc(r.name)}</b>${r.id === t.leadRoleId ? '<em>팀장</em>' : ''}<span class="ptitle" data-rename="session:${m.id}" title="${esc(m.title)} — 두 번 클릭해 이름 바꾸기">${esc(m.title)}</span>${pencil(`session:${m.id}`)}<time>${ago(m.lastAt)}</time><button class="ghost sm" data-id="${m.id}">열기</button></header>
+            <header><span class="dot ${st.cls}"></span><b data-rename="role:${t.id}:${r.id}" title="두 번 클릭해 역할 이름 바꾸기">${esc(r.name)}</b>${leadTag(t, r)}<span class="ptitle" data-rename="session:${m.id}" title="${esc(m.title)} — 두 번 클릭해 이름 바꾸기">${esc(m.title)}</span>${pencil(`session:${m.id}`)}<time>${ago(m.lastAt)}</time><button class="ghost sm" data-id="${m.id}">열기</button></header>
             ${m.status === 'needsInput' ? `<div class="ask sm">${ICON.ask}<span>${esc(m.pendingQuestion || m.waitingFor || '답을 기다려요')}</span></div>` : ''}
             <div class="pane-body" data-body="${m.id}">${cached ? paneEventsHtml(cached.events) : '<p class="muted">불러오는 중…</p>'}</div>
             <form class="pane-input" data-send="${m.id}"><textarea rows="1" data-pane="${m.id}" placeholder="${esc(r.name)}에게 보내기 (↵)">${esc(drafts[m.id] || '')}</textarea></form>
@@ -613,7 +645,7 @@ function roleRow(r = {}) {
       </select>
     </div>
     <textarea class="r-inst" rows="2" placeholder="이 역할의 지침">${esc(r.instructions || '')}</textarea>
-    <div class="role-bar"><label class="inline"><input type="radio" name="lead" class="r-lead" ${r.lead ? 'checked' : ''} /> 팀장</label><button type="button" class="ghost danger r-del">빼기</button></div>`;
+    <div class="role-bar"><label class="inline"><input type="radio" name="lead" class="r-lead" ${r.lead ? 'checked' : ''} /> 이 역할이 팀장</label><button type="button" class="ghost danger r-del">빼기</button></div>`;
   li.querySelector('.r-del').onclick = () => li.remove();
   $('team-roles').appendChild(li);
 }
@@ -691,7 +723,7 @@ function renderHead(s) {
     </div>
     <h2><span data-rename="session:${s.id}">${esc(s.title)}</span>${pencil(`session:${s.id}`)}${s.renamed ? `<small class="muted orig">원래 이름: ${esc(s.autoTitle)}</small>` : ''}</h2>
     <div class="h-meta">
-      <span>${esc(s.cwdShort || '')}</span>
+      ${folderOf(s) ? `<span>${esc(folderOf(s))}</span>` : ''}
       ${s.branch ? `<span class="branch">${esc(s.branch)}</span>` : ''}
       <span>시작 ${s.startedAt ? new Date(s.startedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '-'}</span>
       <span>지시 ${s.userTurns}번</span>
@@ -1255,6 +1287,9 @@ document.addEventListener('click', (e) => {
     renderFilters();
     return renderList();
   }
+  if (e.target.closest('[data-clear-filter]')) { state.filter = 'all'; state.query = ''; $('search').value = ''; renderFilters(); return renderList(); }
+  if (e.target.closest('[data-new-task]')) return openNewTask();
+  if (e.target.closest('[data-ws-old]')) { state.wsShowOld = !state.wsShowOld; return renderWorkspace(); }
   if (e.target.closest('[data-old-toggle]')) { state.oldOpen = !state.oldOpen; return renderList(); }
   const fold = e.target.closest('[data-fold]');
   if (fold) { e.stopPropagation(); state.collapsed[fold.dataset.fold] = !state.collapsed[fold.dataset.fold]; return renderList(); }

@@ -755,3 +755,58 @@ input.rename { font: inherit; color: var(--text); background: var(--field); bord
 #task-attach, #composer-attach { margin-left: 0; }
 #task-tray + div { margin-top: -6px; }
 #task-tray + div #task-attach { margin-left: -8px; }
+
+/* ---------- 화면 품질 다듬기 (QA D) ---------- */
+/* hidden 속성은 어떤 display 규칙보다 앞선다 — 새 팀 창에 「팀 삭제」가 보이던 문제 */
+[hidden] { display: none !important; }
+
+/* 카드 메타의 구분점 */
+.meta .sep { margin: 0 5px; color: var(--text-3); }
+#list .empty .link { margin-top: 8px; padding: 0; font-size: 12px; }
+
+/* 개요 팀 카드: 역할 이름은 줄바꿈하지 않고, 점은 오른쪽에 모아 넘치면 숫자로 */
+.roles li { gap: 12px; min-width: 0; }
+.roles .role { flex: none; white-space: nowrap; }
+.roles .dots { min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+.roles .dots .more { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; margin-left: 2px; white-space: nowrap; }
+.team-card { min-width: 0; }
+.team-card footer button { height: 24px; }
+
+/* 상세: 권한 고르기도 팀 고르기와 같은 모양 */
+.h-actions #session-mode {
+  height: 24px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  appearance: none;
+  padding: 0 24px 0 8px;
+  border: 0.5px solid var(--sep-2);
+  border-radius: var(--r-sm);
+  background: var(--raised) var(--chev) no-repeat right 4px center / 14px;
+  box-shadow: 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+  -webkit-app-region: no-drag;
+  text-overflow: ellipsis;
+}
+#assign-team { max-width: 200px; text-overflow: ellipsis; }
+.usage-head summary::before { font-size: 10px; width: 10px; }
+
+/* 좁은 창: 본문이 가로로 넘치지 않게 */
+#overview, #main, .u-cards, .u-cols, .teams { min-width: 0; }
+#overview { overflow-x: hidden; }
+@media (max-width: 1100px) {
+  body { grid-template-columns: 280px 1fr; }
+  .u-cards { grid-template-columns: 1fr 1fr; }
+  .u-cards .u-chart { grid-column: 1 / -1; }
+  .u-cols { grid-template-columns: 1fr; }
+  #overview { padding: 0 24px 40px; }
+  #detail-head, #composer { padding-left: 20px; padding-right: 20px; }
+  #timeline-wrap { padding: 16px 20px 12px; }
+  .panes { grid-template-columns: repeat(min(var(--n), 2), minmax(0, 1fr)); }
+}
+@media (max-width: 960px) {
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .tile:nth-child(3) { border-left: none; }
+  .tile:nth-child(n + 3) { border-top: 0.5px solid var(--sep); }
+  .today span { display: none; }
+  .ws-head p { display: none; }
+}
