@@ -15,13 +15,13 @@ const FILTERS = [
   ['ended', '종료됨'],
 ];
 
-// 권한 모드 — claude --permission-mode 에 넘기는 값. default 는 플래그 없이(매번 물어보기)
+// 권한 모드 — claude --permission-mode 에 넘기는 값. default 는 플래그 없이(claude 설정의 기본 모드를 따름)
 const MODES = [
   ['bypassPermissions', '모두 허용 (bypass)', '확인 없이 모든 도구를 바로 써요. 가장 빠르지만 되돌리기 어려운 일도 묻지 않아요.'],
   ['auto', 'auto (알아서 판단)', '위험해 보이는 일만 물어보고 나머지는 알아서 해요.'],
   ['acceptEdits', '파일 수정만 자동 허용', '파일 고치기는 바로 하고, 명령 실행 같은 건 물어봐요.'],
   ['plan', '계획만 세우기', '코드를 고치지 않고 읽고 계획만 세워요.'],
-  ['default', '매번 물어보기', 'claude 기본 동작 — 도구를 쓸 때마다 물어봐요.'],
+  ['default', 'claude 설정 따르기 (default)', '플래그 없이 띄워 claude 설정(~/.claude/settings.json)의 기본 모드를 따라요. 그 설정이 없으면 도구를 쓸 때마다 물어봐요.'],
 ];
 const modeLabel = (m) => (MODES.find(([v]) => v === m) || [m, m || '알 수 없음'])[1];
 function modeOptions(selected) {
@@ -1275,10 +1275,47 @@ function renderSettingsDesc() {
 }
 async function openSettings() {
   await loadSettings();
+  try { const t = await api.teams(); state.teams = t.teams || state.teams; } catch { /* */ }
   $('settings-mode').innerHTML = modeOptions(state.settings.permissionMode);
   renderSettingsDesc();
+  renderSettingsLists();
   $('settings-dialog').showModal();
 }
+/** 설정 화면의 역할별·세션별 목록 */
+function renderSettingsLists() {
+  const roleRows = state.teams.flatMap((t) => t.roles.map((r) => `<div class="set-row"><span>${esc(t.name)} · ${esc(r.name)}${r.id === t.leadRoleId ? '<small>팀장</small>' : ''}</span>
+    <select data-role="${esc(t.id)}:${esc(r.id)}">${modeOptions(r.permissionMode || 'bypassPermissions')}</select></div>`));
+  $('settings-roles').innerHTML = roleRows.join('') || '<div class="set-empty">팀이 아직 없어요</div>';
+  // 떠 있거나 따로 정해 둔 세션만 — 끝난 세션은 세션 상세에서 고른다
+  const overrides = state.settings.sessionModes || {};
+  const list = state.sessions.filter((x) => (!x.hidden && x.status !== 'ended') || overrides[x.id]);
+  $('settings-sessions').innerHTML = list.map((x) => `<div class="set-row"><span title="${esc(x.title)}">${esc(oneLine(x.title, 48))}<small>${esc(STATUS[x.status].label)}${x.permissionMode ? ` · 지금 ${esc(modeLabel(x.permissionMode))}` : ''}</small></span>
+    <select data-session="${esc(x.id)}"><option value="">기본값 따르기</option>${MODES.map(([v, l]) => `<option value="${v}" ${overrides[x.id] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`).join('')
+    || '<div class="set-empty">떠 있는 세션이 없어요. 끝난 세션은 세션 상세의 「권한」에서 고르세요</div>';
+}
+$('settings-roles').addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-role]');
+  if (!sel) return;
+  const [teamId, roleId] = sel.dataset.role.split(':');
+  const t = state.teams.find((x) => x.id === teamId);
+  if (!t) return;
+  const next = { ...t, roles: t.roles.map((r) => (r.id === roleId ? { ...r, permissionMode: sel.value } : r)) };
+  const r = await api.saveTeam(next);
+  if (!r.ok) return toast(r.message, { kind: 'err' });
+  state.teams = state.teams.map((x) => (x.id === teamId ? r.team : x));
+  toast(`「${t.name} · ${(t.roles.find((x) => x.id === roleId) || {}).name}」 역할은 「${modeLabel(sel.value)}」로 띄워요`);
+});
+$('settings-sessions').addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-session]');
+  if (!sel) return;
+  const r = await api.setSessionMode(sel.dataset.session, sel.value || null);
+  if (!r.ok) return toast(r.message, { kind: 'err' });
+  state.settings = r.settings;
+  const s = state.sessions.find((x) => x.id === sel.dataset.session);
+  if (s) s.modeOverride = sel.value || null;
+  toast(sel.value ? `이 세션은 「${modeLabel(sel.value)}」로 이어가요` : '이 세션은 기본 권한 모드를 따라요');
+  if (state.selected === sel.dataset.session) refreshDetail(true);
+});
 $('open-settings').onclick = openSettings;
 $('settings-mode').onchange = async (e) => {
   renderSettingsDesc();

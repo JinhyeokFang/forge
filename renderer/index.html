@@ -147,7 +147,15 @@
         <select id="settings-mode"></select>
       </label>
       <p class="muted small" id="settings-mode-desc"></p>
-      <p class="muted small">바꾸면 바로 저장돼요. 새 작업과 끝난 세션을 이어갈 때 <code>--permission-mode</code> 로 넘겨요. 세션마다 따로 정하려면 세션 상세의 「권한」에서 고르세요. 팀 역할은 「팀 수정」에서 역할마다 정해요.</p>
+      <p class="muted small">바꾸면 바로 저장돼요. 새 작업과 끝난 세션을 이어갈 때 <code>--permission-mode</code> 로 넘겨요. 아래에서 팀 역할과 세션마다 따로 정할 수 있어요.</p>
+      <section class="set-group">
+        <h4>팀 역할별 <small class="muted">forge-team assign 과 「팀으로 시작」이 이 모드로 띄워요</small></h4>
+        <div id="settings-roles" class="set-list"></div>
+      </section>
+      <section class="set-group">
+        <h4>세션별 <small class="muted">이어서 보낼 때 이 모드로 띄워요 (떠 있는 세션은 다음에 이어갈 때부터)</small></h4>
+        <div id="settings-sessions" class="set-list"></div>
+      </section>
       <div class="dialog-bar">
         <span class="spacer"></span>
         <button type="submit" class="primary">닫기</button>

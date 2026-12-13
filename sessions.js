@@ -187,6 +187,8 @@ function lineageOf(rec, selfId) {
 
 // ---------- 세션 요약 ----------
 
+const EDIT_FORK = 'forge-edit-fork'; // forkTranscript 가 남기는 표시 줄 { type, root: <갈라진 세션 ID>, from: <원래 세션 ID> }
+
 const cache = new Map(); // file -> { size, mtimeMs, summary }
 
 function summarize(file, size) {
@@ -216,14 +218,18 @@ function summarize(file, size) {
   };
 
   let derived = null;
+  let editRoot = null; // Forge 가 「수정해서 보내기」로 갈라 만든 세션이면 그 갈래의 첫 ID
   for (const r of head) {
     if (r.type === 'derived-from') derived = r; // 누적 기록이라 마지막 것이 온전하다
+    if (r.type === EDIT_FORK && r.root) editRoot = r.root;
     if (r.permissionMode && !r.isSidechain) s.permissionMode = r.permissionMode;
     if (!s.startedAt && r.timestamp) s.startedAt = Date.parse(r.timestamp);
     if (!s.cwd && r.cwd) s.cwd = r.cwd;
     if (!s.firstPrompt && isRealUserTurn(r)) s.firstPrompt = userTextOf(r);
   }
-  s.lineage = lineageOf(derived, s.id);
+  // 고쳐서 갈라진 세션은 원래 세션의 계보(derived-from)를 그대로 물려받는다. 그대로 두면 원래 세션 줄에 묶여
+  // 원래 대화가 목록에서 사라지므로, 갈라진 지점(editRoot)을 새 뿌리로 본다. 그 갈래의 복사본도 같은 줄을 물려받아 함께 묶인다
+  s.lineage = editRoot ? (editRoot === s.id ? [] : [editRoot]) : lineageOf(derived, s.id);
 
   const openTools = new Map();
   for (const r of tail) {
@@ -615,6 +621,8 @@ function forkTranscript(file, uuid, newId, { title } = {}) {
     return JSON.stringify(r);
   }).filter(Boolean);
   if (title) out.push(JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: newId }));
+  // 머리(HEAD_BYTES) 안에서 읽히도록 맨 앞에 둔다
+  out.unshift(JSON.stringify({ type: EDIT_FORK, root: newId, from: path.basename(file, '.jsonl'), sessionId: newId }));
   const dest = path.join(path.dirname(file), `${newId}.jsonl`);
   if (fs.existsSync(dest)) return { ok: false, message: '같은 ID 의 세션이 이미 있어요' };
   fs.writeFileSync(dest, out.join('\n') + '\n', { mode: 0o600 });
@@ -635,7 +643,19 @@ function truncateTranscript(file, uuid) {
   return { ok: true, kept: head.length, removed: lines.length - head.length, removedTurns, empty: !hasConversation(head) };
 }
 
+/** 한 줄로 묶인 세션(원래 + 복사본) ID 들의 기록 파일 — 지우기·되돌리기는 이 파일들 모두에 해야 다시 나타나지 않는다 */
+function groupFiles(ids) {
+  const want = new Set((ids || []).filter(Boolean));
+  if (!want.size) return [];
+  return findTranscripts(3650 * 24 * 3600 * 1000).filter((f) => want.has(path.basename(f, '.jsonl')));
+}
+/** 그 파일에 uuid 인 사용자 말이 있는지 (복사본은 앞 기록을 그대로 담고 있어 같은 uuid 가 여러 파일에 있다) */
+function hasTurn(file, uuid) {
+  try { return cutIndex(readLines(file), uuid) >= 0; } catch { return false; }
+}
+
 module.exports = {
+  groupFiles, hasTurn,
   lineageOf, getImage, listSessions, timeline, cleanUserText, toolSummary, queuedPromptOf, pendingQueue, CLAUDE_DIR,
   transcriptFile, transcriptFilesOf, cutIndex, readLive, forkTranscript, truncateTranscript,
   hideSessions, unhideSessions, readHidden, hiddenFile,

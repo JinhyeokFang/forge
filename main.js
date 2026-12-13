@@ -41,7 +41,7 @@ function hotReload() {
   currentVersion = v;
   try {
     loadModules();
-    try { teams.installCli(process.execPath, path.join(codeRoot(), 'cli.js')); } catch { /* */ }
+    installTeamCli();
     prevStatus = new Map(latest.map((x) => [x.id, x.status]));
     if (win && !win.isDestroyed()) {
       win.webContents.once('did-finish-load', () => win.webContents.send('hot-reloaded', v));
@@ -52,6 +52,13 @@ function hotReload() {
   } catch (e) {
     console.error('핫 리로드 실패', e);
   }
+}
+/** 팀장 세션이 쓰는 forge-team 명령을 이 앱을 가리키게 쓴다.
+ *  개발 중 실행(npx electron .)은 작업 폴더를 가리키게 덮어써 그 폴더가 지워지면 팀장이 팀원을 못 띄우므로,
+ *  설치된 앱이거나 데이터 폴더를 따로 쓸 때(FORGE_DATA_DIR)만 쓴다 */
+function installTeamCli() {
+  if (!app.isPackaged && !envOf('DATA_DIR')) return;
+  try { teams.installCli(process.execPath, path.join(codeRoot(), 'cli.js')); } catch (e) { console.error('forge-team 설치 실패', e); }
 }
 function watchLive() {
   if (!app.isPackaged) return;
@@ -463,19 +470,33 @@ ipcMain.handle('claude:send', async (_e, id, text, attachments) => {
 });
 // ---------- 수정해서 다시 보내기 · 기록 지우기 ----------
 
-/** 떠 있는 세션이면 멈춘다 — 백그라운드 세션만 멈출 수 있다. 앱·터미널에서 연 세션은 거기서 닫아야 한다 */
+/** 떠 있는 세션이면 멈춘다 — 원래 세션과 복사본 가운데 떠 있는 것 모두. 백그라운드 세션만 멈출 수 있다.
+ *  앱·터미널에서 연 세션은 거기서 닫아야 한다 */
 async function ensureStopped(s) {
-  if (s.status === 'ended' || !s.pid) return { ok: true };
-  if (!(s.agent && s.agent.kind === 'background' && s.agent.id)) {
+  const ids = new Set([s.id, s.resumeId, ...(s.copies || [])].filter(Boolean));
+  let ags = [];
+  try { ags = (await runner.agents()).filter((a) => ids.has(a.sessionId) && a.pid && (() => { try { process.kill(a.pid, 0); return true; } catch { return false; } })()); } catch { /* */ }
+  if (s.status !== 'ended' && s.pid && !ags.some((a) => a.pid === s.pid)) {
+    if (!(s.agent && s.agent.kind === 'background' && s.agent.id)) {
+      return { ok: false, code: 'error', message: 'Claude 앱이나 터미널에서 열려 있는 세션이에요. 그쪽에서 닫은 뒤에 지울 수 있어요.' };
+    }
+    ags.push({ id: s.agent.id, pid: s.pid, kind: 'background' });
+  }
+  if (ags.some((a) => a.kind !== 'background' || !a.id)) {
     return { ok: false, code: 'error', message: 'Claude 앱이나 터미널에서 열려 있는 세션이에요. 그쪽에서 닫은 뒤에 지울 수 있어요.' };
   }
-  const r = await runner.stop(s.agent.id);
-  if (!r.ok) return r;
-  for (let i = 0; i < 40; i++) {
-    try { process.kill(s.pid, 0); } catch { return { ok: true }; }
-    await new Promise((res) => setTimeout(res, 250));
+  for (const a of ags) {
+    const r = await runner.stop(a.id);
+    if (!r.ok) return r;
   }
-  return { ok: false, code: 'error', message: '세션을 멈추지 못했어요. 잠시 뒤 다시 해 주세요.' };
+  for (const a of ags) {
+    let gone = false;
+    for (let i = 0; i < 40 && !gone; i++) {
+      try { process.kill(a.pid, 0); await new Promise((res) => setTimeout(res, 250)); } catch { gone = true; }
+    }
+    if (!gone) return { ok: false, code: 'error', message: '세션을 멈추지 못했어요. 잠시 뒤 다시 해 주세요.' };
+  }
+  return { ok: true };
 }
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
 
@@ -509,19 +530,33 @@ ipcMain.handle('sessions:rewind', async (_e, id, uuid) => {
   if (!s || !s.file) return { ok: false, message: '세션을 찾지 못했어요' };
   const st = await ensureStopped(s);
   if (!st.ok) return st;
+  // 복사본(원래 + 이어 갈 때 생긴 사본)이 모두 그 말을 담고 있다 — 하나만 자르면 다른 사본이 다시 보인다
+  const files = [...new Set([s.file, ...S.groupFiles(s.copies || [s.id])])].filter((f) => S.hasTurn(f, uuid));
+  if (!files.length) return { ok: false, message: '그 메시지를 대화 기록에서 찾지 못했어요' };
   // 원본을 통째로 휴지통에 남긴다 — Finder 휴지통에서 「되돌려 놓기」하면 .bak 으로 돌아온다
-  const backup = `${s.file}.${stamp()}.rewind.bak`;
-  try {
-    fs.copyFileSync(s.file, backup);
-    await shell.trashItem(backup);
-  } catch (e) {
-    try { fs.unlinkSync(backup); } catch { /* */ }
-    return { ok: false, message: `원본을 휴지통에 넣지 못해 지우지 않았어요: ${e.message}` };
+  for (const f of files) {
+    const backup = `${f}.${stamp()}.rewind.bak`;
+    try {
+      fs.copyFileSync(f, backup);
+      await shell.trashItem(backup);
+    } catch (e) {
+      try { fs.unlinkSync(backup); } catch { /* */ }
+      return { ok: false, message: `원본을 휴지통에 넣지 못해 지우지 않았어요: ${e.message}` };
+    }
   }
-  const r = S.truncateTranscript(s.file, uuid);
-  if (!r.ok) return r;
-  if (r.empty) { try { await shell.trashItem(s.file); } catch { /* */ } }
-  return after({ ok: true, emptied: r.empty, message: r.empty ? '대화가 모두 지워져 세션을 휴지통으로 옮겼어요' : `메시지 ${r.removedTurns}개와 그 뒤 기록을 지웠어요 · 원본은 휴지통에 있어요` });
+  let main = null;
+  for (const f of files) {
+    const r = S.truncateTranscript(f, uuid);
+    if (!r.ok) return r;
+    if (f === s.file) main = r;
+    if (r.empty) { try { await shell.trashItem(f); } catch { /* */ } }
+  }
+  main = main || { removedTurns: 0, empty: false };
+  // 남은 사본에 대화가 하나도 없으면 세션이 통째로 사라진 것
+  const left = S.groupFiles(s.copies || [s.id]);
+  const emptied = !left.length;
+  latest = latest.filter((x) => !(emptied && x.id === id));
+  return after({ ok: true, emptied, message: emptied ? '대화가 모두 지워져 세션을 휴지통으로 옮겼어요' : `메시지 ${main.removedTurns}개와 그 뒤 기록을 지웠어요 · 원본은 휴지통에 있어요` });
 });
 
 ipcMain.handle('sessions:trash', async (_e, id) => {
@@ -599,7 +634,7 @@ app.whenReady().then(() => {
   app.setName('Forge');
   registerProtocols();
   fs.mkdirSync(ATTACH_DIR, { recursive: true });
-  try { teams.installCli(process.execPath, path.join(codeRoot(), 'cli.js')); } catch (e) { console.error('forge-team 설치 실패', e); }
+  installTeamCli();
   watchLive();
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'trayTemplate.png')));
   tray.on('click', () => tray.popUpContextMenu());
