@@ -1,0 +1,13 @@
+# 의존성·빌드 결과 (node_modules 는 심볼릭 링크일 때도 걸리도록 끝에 / 를 붙이지 않음)
+node_modules
+dist/
+.DS_Store
+.smoke/
+test/fixture/
+test/qa-data/
+# 비밀·로컬 설정
+.env
+.env.*
+.claude/
+*.pem
+*.key

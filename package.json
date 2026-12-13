@@ -1,0 +1,29 @@
+{
+  "name": "forge",
+  "productName": "Forge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "내 Claude Code 세션을 한 화면에서 보는 개인용 관제 앱",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check main.js && node --check preload.js && node --check sessions.js && node --check usage.js && node --check limits.js && node --check runner.js && node --check teams.js && node --check cli.js && node --check terminal.js && node --check renderer/terminal.js && node --check renderer/media.js && node --check renderer/app.js && node scripts/selftest.js",
+    "pack": "electron-packager . Forge --platform=darwin --arch=arm64 --out=dist --overwrite --ignore='^/dist' --ignore='^/scripts' --ignore='^/[.]claude' --app-bundle-id=dev.jinhyeokfang.forge --icon=assets/icon.icns",
+    "install:app": "bash scripts/install-app.sh",
+    "deploy": "bash scripts/deploy.sh",
+    "postinstall": "node scripts/fix-pty.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.7.0"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "electron@45.7.0": true
+  }
+}

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: forge-img: forge-file: https:; media-src 'self' blob: forge-file:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Forge</title>
+  <link rel="stylesheet" href="vendor/xterm.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="drag"></div>
+    <header class="brand">
+      <h1>Forge</h1>
+      <span class="sub">Claude Code 세션</span>
+      <button id="new-task" class="primary" title="새 작업 (⌘N)"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>새 작업</button>
+      <button id="open-settings" class="ghost icon" title="설정 (⌘,)" aria-label="설정"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.75v1.5M8 12.75v1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M1.75 8h1.5M12.75 8h1.5M3.58 12.42l1.06-1.06M11.36 4.64l1.06-1.06"/></svg></button>
+    </header>
+    <div id="login-banner" hidden>
+      <b>claude 로그인이 필요해요</b>
+      <span>로그인해야 지시를 보내고 새 작업을 시작할 수 있어요.</span>
+      <button id="login-btn">로그인하기</button>
+    </div>
+    <div class="group-toggle" role="tablist">
+      <button data-group="status" class="on">상태별</button>
+      <button data-group="team">팀별</button>
+    </div>
+    <nav id="filters" role="tablist"></nav>
+    <label class="search-field"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3 3"/></svg><input id="search" type="search" placeholder="검색 (⌘F)" autocomplete="off" /></label>
+    <div id="list-tools"></div>
+    <ul id="list" role="listbox"></ul>
+  </aside>
+
+  <main id="main">
+    <div class="drag"></div>
+    <section id="overview"></section>
+    <section id="workspace" hidden></section>
+    <section id="detail" hidden>
+      <header id="detail-head"></header>
+      <div id="ask-panel" hidden></div>
+      <div id="timeline-wrap">
+        <ol id="timeline"></ol>
+      </div>
+      <section id="term-panel" hidden>
+        <div class="term-bar">
+          <b>터미널</b>
+          <span id="term-note" class="muted"></span>
+          <button type="button" id="term-close" class="ghost" title="패널 닫기 (세션은 계속 돌아요)">닫기</button>
+        </div>
+        <div id="term-host" class="term-host"></div>
+      </section>
+      <form id="composer">
+        <div class="composer-box">
+          <textarea id="composer-text" rows="2" placeholder="지시 보내기 — 그림·동영상은 붙여넣거나 끌어다 놓기"></textarea>
+          <div id="composer-tray" class="tray" hidden></div>
+          <div class="composer-bar">
+            <button type="button" id="composer-attach" class="ghost" title="그림·동영상 첨부"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.6 7.6 8 12.2a3 3 0 0 1-4.2-4.2l4.9-4.9a2 2 0 0 1 2.8 2.8L6.7 10.7a1 1 0 0 1-1.4-1.4l4.3-4.3"/></svg>첨부</button>
+            <span id="composer-hint"></span>
+            <button type="submit" id="composer-send" class="primary" title="⌘↵">보내기</button>
+          </div>
+        </div>
+      </form>
+      <footer id="detail-foot">
+        <label class="follow"><input type="checkbox" id="follow" checked /> 최신 따라가기</label>
+        <span id="foot-note"></span>
+      </footer>
+    </section>
+  </main>
+
+  <dialog id="task-dialog">
+    <form id="task-form" method="dialog">
+      <h3>새 작업</h3>
+      <div class="grid2 team-row">
+        <label>팀
+          <select id="task-team"><option value="">팀 없이</option></select>
+        </label>
+        <label>역할
+          <select id="task-role" disabled><option value="">-</option></select>
+        </label>
+      </div>
+      <label>폴더
+        <div class="folder-row">
+          <select id="task-folder"></select>
+          <button type="button" id="task-pick">선택…</button>
+        </div>
+      </label>
+      <label>지시
+        <textarea id="task-prompt" rows="6" placeholder="무엇을 할까요? 그림·동영상은 붙여넣거나 끌어다 놓아도 돼요" required></textarea>
+      </label>
+      <div id="task-tray" class="tray" hidden></div>
+      <div><button type="button" id="task-attach" class="ghost"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.6 7.6 8 12.2a3 3 0 0 1-4.2-4.2l4.9-4.9a2 2 0 0 1 2.8 2.8L6.7 10.7a1 1 0 0 1-1.4-1.4l4.3-4.3"/></svg>그림·동영상 첨부</button></div>
+      <div class="grid2" id="task-solo">
+        <label>이름 <input id="task-name" placeholder="비우면 자동" /></label>
+        <label>권한
+          <select id="task-mode"></select>
+        </label>
+        <label>모델
+          <select id="task-model">
+            <option value="default">기본</option>
+            <option value="opus">Opus</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="haiku">Haiku</option>
+          </select>
+        </label>
+      </div>
+      <p class="muted small">백그라운드에서 돌아서 Claude 앱을 꺼도 계속 일해요.</p>
+      <div class="dialog-bar">
+        <button type="button" id="task-cancel">취소</button>
+        <button type="submit" id="task-submit" class="primary">시작 (⌘↵)</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="team-dialog">
+    <form id="team-form" method="dialog">
+      <h3 id="team-dialog-title">새 팀</h3>
+      <div id="team-presets" class="presets"></div>
+      <div class="grid2 team-basic">
+        <label>팀 이름 <input id="team-name" required /></label>
+        <label>색 <input id="team-color" type="color" value="#5b5bd6" /></label>
+      </div>
+      <label>작업 폴더
+        <div class="folder-row">
+          <input id="team-cwd" placeholder="팀이 일할 폴더" />
+          <button type="button" id="team-pick">선택…</button>
+        </div>
+      </label>
+      <label>팀이 하는 일 <input id="team-desc" placeholder="예: 결제 기능을 만들고 검토하는 팀" /></label>
+      <div class="roles-head"><b>역할</b><button type="button" id="team-add-role" class="ghost"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>역할 추가</button></div>
+      <ol id="team-roles"></ol>
+      <div class="dialog-bar">
+        <button type="button" id="team-delete" class="danger ghost">팀 삭제</button>
+        <span class="spacer"></span>
+        <button type="button" id="team-cancel">취소</button>
+        <button type="submit" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="term-dialog">
+    <div class="term-dialog-head">
+      <h3 id="term-dialog-title">터미널</h3>
+      <button type="button" id="term-dialog-close">닫기</button>
+    </div>
+    <p id="term-dialog-note" class="muted small"></p>
+    <div id="term-dialog-host" class="term-host"></div>
+  </dialog>
+  <dialog id="settings-dialog">
+    <form id="settings-form" method="dialog">
+      <h3>설정</h3>
+      <label>권한 모드 기본값
+        <select id="settings-mode"></select>
+      </label>
+      <p class="muted small" id="settings-mode-desc"></p>
+      <p class="muted small">새 작업과 끝난 세션을 이어갈 때 <code>--permission-mode</code> 로 넘겨요. 세션마다 따로 정하려면 세션 상세의 「권한」에서 고르세요. 팀 역할은 「팀 수정」에서 역할마다 정해요.</p>
+      <div class="dialog-bar">
+        <span class="spacer"></span>
+        <button type="submit" class="primary">닫기</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
+  <script src="terminal.js"></script>
+  <script src="markdown.js"></script>
+  <script src="media.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
