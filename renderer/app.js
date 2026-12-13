@@ -584,7 +584,6 @@ document.addEventListener('submit', async (e) => {
   if (!text) return;
   ta.disabled = true;
   const s = state.sessions.find((x) => x.id === f.dataset.send);
-  if (s && s.sendMode === 'copy' && !confirm('Claude 앱에서 열려 있는 세션이에요. 복사본을 백그라운드에서 띄워 이어서 할까요?')) { ta.disabled = false; return; }
   const r = await api.send(f.dataset.send, text, []);
   ta.disabled = false;
   if (r.ok) ta.value = '';
@@ -1187,7 +1186,6 @@ $('composer').addEventListener('submit', async (e) => {
   const s = state.sessions.find((x) => x.id === state.selected);
   const text = $('composer-text').value.trim();
   if (!s || (!text && !composerTray.count)) return;
-  if (s.sendMode === 'copy' && !confirm('Claude 앱에서 열려 있는 세션이에요. 복사본을 백그라운드에서 띄워 이어서 할까요?')) return;
   $('composer-send').disabled = true;
   $('composer-send').textContent = '보내는 중…';
   try {

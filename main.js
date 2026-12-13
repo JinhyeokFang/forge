@@ -466,7 +466,9 @@ ipcMain.handle('claude:send', async (_e, id, text, attachments) => {
   const s = sessionById(id);
   if (!s) return { ok: false, message: '세션을 찾지 못했어요' };
   const writer = s.agent && s.agent.id ? term.attachedWriter(s.agent.id) : null;
-  return after(await runner.send(s, withAttachments(text, attachments), { addDirs: [ATTACH_DIR], writer }));
+  // 첨부 폴더는 첨부가 있을 때만 넘긴다 — 그 폴더가 신뢰되지 않았으면 글만 보내는 것까지 실패한다
+  const hasFiles = (attachments || []).some((a) => a && a.path);
+  return after(await runner.send(s, withAttachments(text, attachments), { addDirs: hasFiles ? [ATTACH_DIR] : [], writer }));
 });
 // ---------- 수정해서 다시 보내기 · 기록 지우기 ----------
 
