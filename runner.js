@@ -141,8 +141,13 @@ function trustDirs(dirs) {
     if (p.hasTrustDialogAccepted !== true) { p.hasTrustDialogAccepted = true; changed = true; }
   }
   if (!changed) return false;
+  // 원래 파일 권한을 그대로 지킨다 (로그인 정보가 들어 있는 파일이라 기본 0600)
+  let mode = 0o600;
+  try { mode = (fs.statSync(CLAUDE_JSON).mode & 0o777) || 0o600; } catch { /* */ }
   const tmp = `${CLAUDE_JSON}.forge-${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2));
+  try { fs.unlinkSync(tmp); } catch { /* */ }
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode, flag: 'wx' });
+  fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, CLAUDE_JSON);
   return true;
 }
@@ -150,11 +155,9 @@ function trustDirs(dirs) {
 async function runTrusting(args, opts, dirs) {
   trustDirs(dirs);
   let r = await run(args, opts);
-  if (/not trusted/i.test(r.out) && trustDirs(dirs.concat(notTrustedPaths(r.out)))) r = await run(args, opts);
+  // 신뢰로 등록하는 건 사용자가 앱에서 고른 작업 폴더와 앱의 첨부 폴더뿐이다 — 출력이나 기록에서 읽은 경로는 넣지 않는다
+  if (/not trusted/i.test(r.out) && trustDirs(dirs)) r = await run(args, opts);
   return r;
-}
-function notTrustedPaths(out) {
-  return [...out.matchAll(/not trusted:\s*(\/[^\s.]+(?:\.[^\s.]+)*)/gi)].map((m) => m[1]);
 }
 
 // ---------- 새 작업 / 이어가기 ----------
