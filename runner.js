@@ -130,7 +130,9 @@ function shortIdFrom(out) {
 // claude 가 쓰는 ~/.claude.json 의 projects[폴더].hasTrustDialogAccepted 를 켠다 — 화면의 신뢰 질문에서 Yes 를 고른 것과 같다.
 const CLAUDE_JSON = path.join(HOME, '.claude.json');
 function trustDirs(dirs) {
-  const want = [...new Set((dirs || []).filter((d) => d && fs.existsSync(d)).map((d) => path.resolve(d)))];
+  // 홈 폴더·루트나 그 위 폴더는 아래 전부를 신뢰하게 되므로 자동으로 넣지 않는다
+  const tooWide = (d) => d === path.parse(d).root || HOME === d || HOME.startsWith(d + path.sep);
+  const want = [...new Set((dirs || []).filter((d) => d && fs.existsSync(d)).map((d) => path.resolve(d)))].filter((d) => !tooWide(d));
   if (!want.length) return false;
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(CLAUDE_JSON, 'utf8')); } catch { return false; }
